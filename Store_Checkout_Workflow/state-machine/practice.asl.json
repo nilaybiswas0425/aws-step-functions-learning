@@ -1,0 +1,92 @@
+{
+    "Comment": "A description of my state machine",
+    "StartAt": "CheckInventory",
+    "States": {
+        "CheckInventory": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::lambda:invoke",
+            "Next": "CheckInventoryStatus",
+            "Arguments": {
+                "Payload": "{% $states.input %}",
+                "FunctionName": "arn:aws:lambda:us-east-1:674231116672:function:StoreCheckout-CheckInventory:$LATEST"
+            },
+            "Output": "{% $merge([$states.input,$states.result.Payload]) %}"
+        },
+        "CheckInventoryStatus": {
+            "Type": "Choice",
+            "Choices": [
+                {
+                    "Condition": "{% $states.input.inventory_status = 'IN_STOCK' %}",
+                    "Next": "ProcessOrder"
+                },
+                {
+                    "Condition": "{% $states.input.inventory_status = 'OUT_OF_STOCK' %}",
+                    "Next": "StockReplenishmentRequired"
+                }
+            ],
+            "Default": "InvalidInventoryResponse"
+        },
+        "ProcessOrder": {
+            "Type": "Pass",
+            "Next": "InitializePaymentCounter"
+        },
+        "InitializePaymentCounter": {
+            "Type": "Pass",
+            "Assign": {
+                "payment_poll_counter": 0
+            },
+            "Next": "WaitForPayment"
+        },
+        "WaitForPayment": {
+            "Type": "Wait",
+            "Seconds": "{% $states.input.payment_wait_seconds %}",
+            "Next": "CheckPayment"
+        },
+        "CheckPayment": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::lambda:invoke",
+            "Arguments": {
+                "Payload": "{% $states.input %}",
+                "FunctionName": "arn:aws:lambda:us-east-1:674231116672:function:StoreCheckout-CheckPaymentStatus:$LATEST"
+            },
+            "Output": "{% $merge([$states.input,$states.result.Payload]) %}",
+            "Next": "CheckPaymentStatus"
+        },
+        "CheckPaymentStatus": {
+            "Type": "Choice",
+            "Choices": [
+                {
+                    "Condition": "{% $states.input.payment_status = 'PAYMENT_SUCCESSFUL' %}",
+                    "Next": "PlaceDeliverySchedule"
+                },
+                {
+                    "Condition": "{% $states.input.payment_status = 'PAYMENT_PENDING'  and $payment_poll_counter < 3 %}",
+                    "Next": "WaitForPayment",
+                    "Assign": {
+                        "payment_poll_counter": "{% $payment_poll_counter + 1 %}"
+                    }
+                }
+            ],
+            "Default": "FailedTransaction"
+        },
+        "PlaceDeliverySchedule": {
+            "Type": "Pass",
+            "End": true
+        },
+        "FailedTransaction": {
+            "Type": "Fail",
+            "Error": "FailedTransaction",
+            "Cause": "Payment Declined"
+        },
+        "InvalidInventoryResponse": {
+            "Type": "Fail",
+            "Error": "InvalidInventoryResponse",
+            "Cause": "Inventory Lambda returned an invalid response"
+        },
+        "StockReplenishmentRequired": {
+            "Type": "Pass",
+            "End": true
+        }
+    },
+    "QueryLanguage": "JSONata"
+}
